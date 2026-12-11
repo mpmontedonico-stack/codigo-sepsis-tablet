@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Código Sepsis · Tablero</title>
+<style>
+  :root { --fondo:#f4f6f8; --tarjeta:#fff; --texto:#1b2430; --suave:#5b6675; --borde:#cfd6de;
+          --azul:#1f5fa8; --verde:#1e7d3c; --amarillo:#b7791f; --rojo:#b42318; --negro:#3b0a0a; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui, "Segoe UI", Arial, sans-serif; background:var(--fondo); color:var(--texto); font-size:17px; }
+  header { background:var(--azul); color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+  header h1 { margin:0; font-size:22px; }
+  header a { color:#fff; font-weight:600; }
+  #hora { font-size:22px; font-weight:700; }
+  .prototipo { background:#fff3cd; color:#664d03; padding:8px 16px; font-weight:600; border-bottom:1px solid #e6d28a; }
+  main { max-width:1400px; margin:0 auto; padding:16px; display:grid; grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); gap:16px; }
+  .vacio { grid-column:1/-1; text-align:center; color:var(--suave); padding:40px; }
+  .tarjeta { background:var(--tarjeta); border:1px solid var(--borde); border-radius:10px; overflow:hidden; }
+  .cabeza { padding:10px 14px; color:#fff; display:flex; justify-content:space-between; align-items:baseline; gap:8px; }
+  .g0, .g1 { background:var(--verde); } .g2 { background:var(--amarillo); } .g3 { background:var(--rojo); } .g4 { background:var(--negro); }
+  .box { font-size:30px; font-weight:800; }
+  .cuerpo { padding:10px 14px; }
+  .meta { color:var(--suave); font-size:15px; margin-bottom:8px; }
+  .cuadro { font-weight:700; }
+  table { width:100%; border-collapse:collapse; font-size:16px; }
+  td { padding:6px; border-bottom:1px solid #eef1f4; vertical-align:top; }
+  td:first-child { color:var(--suave); width:44%; }
+  tr.e4 td:last-child { color:var(--negro); font-weight:800; }
+  tr.e3 td:last-child { color:var(--rojo); font-weight:800; }
+  tr.e2 td:last-child { color:var(--amarillo); font-weight:700; }
+  tr.ok td:last-child { color:var(--verde); }
+  ul { margin:8px 0 0; padding-left:20px; font-size:14px; }
+  li { margin-bottom:4px; }
+  .botones { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  .botones button { font-size:15px; padding:8px 10px; border-radius:8px; border:1px solid var(--borde); background:#fff; cursor:pointer; }
+  .botones a { font-size:15px; padding:8px 10px; border-radius:8px; border:1px solid var(--borde); color:var(--texto); text-decoration:none; }
+  .botones button.cierre { background:var(--texto); color:#fff; border-color:var(--texto); font-weight:700; }
+  textarea { width:100%; height:240px; font-family:Consolas, monospace; font-size:13px; padding:8px; border:1px solid var(--borde); border-radius:6px; }
+  #cerrados { max-width:1400px; margin:0 auto; padding:0 16px 16px; }
+  #cerrados h2 { font-size:18px; }
+  #cerrados li { margin-bottom:6px; }
+  #cerrados a, #cerrados button { margin-left:6px; }
+  .botones button.medico { border-color:var(--azul); color:var(--azul); font-weight:700; }
+  .botones button.falta { border-color:var(--rojo); color:var(--rojo); font-weight:700; }
+  .hecho { font-size:14px; color:var(--suave); margin-top:6px; }
+  .sofa { margin-top:6px; font-weight:600; }
+  dialog { border:none; border-radius:12px; padding:20px; width:min(440px, calc(100vw - 32px)); }
+  dialog::backdrop { background:rgba(0,0,0,.4); }
+  dialog h3 { margin:0 0 12px; }
+  dialog label { display:flex; flex-direction:column; font-size:14px; color:var(--suave); gap:4px; margin-bottom:10px; }
+  dialog label.check { flex-direction:row; align-items:center; gap:8px; font-size:16px; color:var(--texto); }
+  dialog input { font-size:18px; padding:8px; border:1px solid var(--borde); border-radius:6px; }
+  dialog .acciones { display:flex; gap:8px; justify-content:flex-end; margin-top:8px; }
+  dialog .acciones button { font-size:17px; padding:10px 14px; border-radius:8px; border:1px solid var(--borde); background:#fff; cursor:pointer; }
+  dialog .acciones a.boton { font-size:17px; padding:10px 14px; border-radius:8px; border:1px solid var(--borde); color:var(--texto); text-decoration:none; }
+  dialog select { font-size:18px; padding:8px; border:1px solid var(--borde); border-radius:6px; }
+  dialog .acciones .guardar { background:var(--azul); color:#fff; border-color:var(--azul); font-weight:700; }
+  .error { color:var(--rojo); font-weight:600; }
+  .pie { text-align:center; font-size:13px; color:var(--suave); padding:0 16px 16px; }
+</style>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1f5fa8">
+<link rel="icon" href="icono-192.png">
+<!-- Versión tablet: la lógica y el "servidor" corren dentro del navegador (app/tablet/). -->
+<script src="logica.js"></script>
+<script src="api-local.js"></script>
+</head>
+<body>
+<header>
+  <h1>Código Sepsis · Tablero</h1>
+  <span id="hora"></span>
+  <a href="index.html">← Triage</a>
+</header>
+<div class="prototipo">PROTOTIPO · solo casos ficticios. No usar con pacientes reales sin autorización de Subdirección Médica y TI.</div>
+<main id="tablero"><p class="vacio">Cargando…</p></main>
+<dialog id="ventana"><form id="formRegistro" method="dialog">
+  <h3 id="tituloVentana"></h3>
+  <div id="campos"></div>
+  <p id="errorVentana" class="error"></p>
+  <div class="acciones"><button type="button" onclick="cerrar()">Cancelar</button><button class="guardar" type="submit">Guardar</button></div>
+</form></dialog>
+<dialog id="ventanaTexto">
+  <h3 id="tituloTexto"></h3>
+  <div id="eligeDestino"><label>Destino del paciente<select id="destino"><option value=""></option>
+    <option>Hospitalización</option><option>UPC</option><option>Pabellón (control de foco)</option><option>Traslado</option><option>Alta</option><option>Sepsis descartada</option><option>Fallecido</option></select></label></div>
+  <textarea id="texto" readonly></textarea>
+  <p id="errorTexto" class="error"></p>
+  <div class="acciones">
+    <button type="button" onclick="cerrarTexto()">Volver</button>
+    <a id="enlacePdf" class="boton" href="#">PDF</a>
+    <button type="button" onclick="copiar()">Copiar texto</button>
+    <button type="button" class="guardar" id="confirmarCierre" onclick="confirmarCierre()">Confirmar cierre</button>
+  </div>
+</dialog>
+<section id="cerrados"></section>
+<p class="pie">Plazos desde T0: lactato ≤ 30 min, antibiótico ≤ 60 min, cristaloide 30 mL/kg ≤ 3 h si hay hipoperfusión (Código Sepsis p. 10–12). Semáforo: 🟢 &gt; 50 % del plazo · 🟡 25–50 % · 🔴 &lt; 25 % · ⛔ vencido. Se actualiza cada 30 s. Herramienta de apoyo; la decisión clínica es de la médica tratante.</p>
+
+<script>
+const ETIQUETA = { lactato: "Lactato", hemocultivos: "Hemocultivos", antibiotico: "Antibiótico",
+                   volumen: "Cristaloide 30 mL/kg", lactato_control: "Control de lactato" };
+const CUADRO = { "SOSPECHA DE SEPSIS": "Sospecha de sepsis", "SEPSIS": "Sepsis (SOFA)",
+                 "HIPOPERFUSION": "Hipoperfusión", "SHOCK SEPTICO": "SHOCK SÉPTICO" };
+
+const HORA = { nombre: "hora", etiqueta: "Hora (vacío = ahora)", tipo: "time" };
+const FORMULARIOS = {
+  lactato: { titulo: "Lactato inicial", campos: [{ nombre: "valor", etiqueta: "Lactato (mmol/L)" }, HORA] },
+  lactato_control: { titulo: "Control de lactato", campos: [{ nombre: "valor", etiqueta: "Lactato (mmol/L)" }, HORA] },
+  hemocultivos: { titulo: "Hemocultivos tomados", campos: [HORA] },
+  antibiotico: { titulo: "Antibiótico administrado", campos: [HORA] },
+  cristaloide: { titulo: "Cristaloide", campos: [{ nombre: "ml", etiqueta: "Total acumulado (mL)" }, HORA] },
+  noradrenalina: { titulo: "Noradrenalina", campos: [{ nombre: "dosis_mcg_kg_min", etiqueta: "Dosis (µg/kg/min)" },
+                   { nombre: "en_aumento", etiqueta: "Dosis en aumento", tipo: "checkbox" }, HORA] },
+  sofa: { titulo: "SOFA (médico)", campos: [
+    { nombre: "pao2", etiqueta: "PaO₂ (mmHg)" }, { nombre: "fio2", etiqueta: "FiO₂ (0,21 a 1,0)" },
+    { nombre: "soporte_respiratorio", etiqueta: "Con ventilación mecánica o VNI", tipo: "checkbox" },
+    { nombre: "plaquetas", etiqueta: "Plaquetas (×10³/µL)" }, { nombre: "bilirrubina", etiqueta: "Bilirrubina (mg/dL)" },
+    { nombre: "creatinina", etiqueta: "Creatinina (mg/dL)" }, { nombre: "diuresis_ml_dia", etiqueta: "Diuresis (mL/día, opcional)" },
+    { nombre: "glasgow", etiqueta: "Glasgow (3 a 15)" }, { nombre: "sofa_basal", etiqueta: "SOFA basal (0 si no hay disfunción previa; vacío si se desconoce: se asume 0 y queda marcado)" }] },
+};
+// D46: completar desde el tablero los signos que faltaban en el triage.
+const SIGNO = { fr: { etiqueta: "FR (resp/min)" }, spo2: { etiqueta: "SpO₂ (%)" },
+  escala_spo2: { etiqueta: "Escala SpO₂", tipo: "select", opciones: [["1", "1 · habitual"], ["2", "2 · EPOC con hipercapnia"]] },
+  oxigeno: { etiqueta: "Con oxígeno suplementario", tipo: "checkbox" }, pas: { etiqueta: "PAS (mmHg)" }, pam: { etiqueta: "PAM (mmHg)" },
+  fc: { etiqueta: "FC (lpm)" }, temp: { etiqueta: "Temperatura (°C)" },
+  conciencia: { etiqueta: "Conciencia", tipo: "select", opciones: [["", ""], ["A", "A · Alerta"], ["C", "C · Confusión nueva"],
+                ["V", "V · Responde a la voz"], ["P", "P · Responde al dolor"], ["U", "U · No responde"]] } };
+function abrirSignos(id, lista) {
+  FORMULARIOS.signos = { titulo: "Completar signos que faltaban", campos: lista.split(",").map(k => Object.assign({ nombre: k }, SIGNO[k])) };
+  abrir(id, "signos");
+}
+const BOTONES = [["lactato", "Lactato"], ["hemocultivos", "Hemocultivos"], ["antibiotico", "Antibiótico"],
+                 ["cristaloide", "Cristaloide"], ["noradrenalina", "Noradrenalina"], ["lactato_control", "Control lactato"]];
+let abierto = null;
+
+function esc(t) { const d = document.createElement("div"); d.textContent = t == null ? "" : String(t); return d.innerHTML; }
+function estado(v) { return v.includes("⛔") ? "e4" : v.includes("🔴") ? "e3" : v.includes("🟡") ? "e2" : v.startsWith("Cumplido") ? "ok" : ""; }
+
+function tarjeta(p) {
+  const r = p.resultado, pa = p.paciente;
+  const filas = Object.entries(r.reloj).map(([k, v]) =>
+    `<tr class="${estado(v)}"><td>${esc(ETIQUETA[k] || k)}</td><td>${esc(v)}</td></tr>`).join("");
+  const alertas = p.alertas_texto.length ? `<ul>${p.alertas_texto.map(a => `<li>${esc(a)}</li>`).join("")}</ul>` : "";
+  return `<article class="tarjeta">
+    <div class="cabeza g${p.gravedad}"><span class="box">Box ${esc(pa.box)}</span><span>${esc(pa.iniciales)} · ${esc(pa.rut_parcial)}</span></div>
+    <div class="cuerpo">
+      <div class="meta">T0 ${esc(p.horas.t0.slice(11))} · hace ${p.min_desde_t0} min · NEWS2 ${r.news2}${r.news2_parcial ? " parcial" : ""} · foco ${esc(pa.foco || "sin dato")}</div>
+      <div class="cuadro">${esc(CUADRO[r.cuadro] || r.cuadro || "")}${r.activa === "EMERGENCIA" ? ' · <span style="color:var(--rojo)">EMERGENCIA (NEWS2 ≥ 7)</span>' : ""}</div>
+      ${p.resultado.sofa != null ? `<div class="sofa">SOFA ${r.sofa} (Δ ${r.delta_sofa} sobre basal ${pa.sofa_basal == null ? "0 asumido" : pa.sofa_basal}) · ${r.confirma_sepsis ? "confirma sepsis" : "no confirma sepsis"}</div>` : ""}
+      <table>${filas}</table>${hechos(p.horas)}${alertas}
+      <div class="botones">${BOTONES.map(([t, n]) => `<button type="button" onclick="abrir('${p.id}','${t}')">${n}</button>`).join("")}
+        <button type="button" class="medico" onclick="abrir('${p.id}','sofa')">SOFA (médico)</button>
+        ${faltanSignos(r).length ? `<button type="button" class="falta" onclick="abrirSignos('${p.id}','${faltanSignos(r).join(",")}')">Completar signos</button>` : ""}</div>
+      <div class="botones"><button type="button" onclick="verTexto('${p.id}', false)">Texto para la ficha</button>
+        <a href="/api/pacientes/${p.id}/pdf">PDF</a>
+        <button type="button" class="cierre" onclick="verTexto('${p.id}', true)">Cerrar código</button></div>
+    </div></article>`;
+}
+
+function hechos(h) {
+  const hm = t => t.slice(11), coma = v => String(v).replace(".", ","), partes = [];
+  if (h.lactato) partes.push(`lactato ${coma(h.lactato.valor)} (${hm(h.lactato.hora)})`);
+  if (h.hemocultivos) partes.push(`hemocultivos ${hm(h.hemocultivos)}`);
+  if (h.antibiotico) partes.push(`antibiótico ${hm(h.antibiotico)}`);
+  if (h.cristaloide) partes.push(`cristaloide ${h.cristaloide.ml} mL (${hm(h.cristaloide.hora_ml)})`);
+  if (h.noradrenalina) partes.push(`noradrenalina ${coma(h.noradrenalina.dosis_mcg_kg_min)}${h.noradrenalina.en_aumento ? " ↑" : ""}`);
+  if (h.lactato_control) partes.push(`control lactato ${coma(h.lactato_control.valor)} (${hm(h.lactato_control.hora)})`);
+  return partes.length ? `<div class="hecho">Registrado: ${esc(partes.join(" · "))}</div>` : "";
+}
+
+function faltanSignos(r) { return (r.faltan || []).filter(k => k in SIGNO); }
+
+function abrir(id, tipo) {
+  abierto = { id, tipo };
+  const f = FORMULARIOS[tipo];
+  document.getElementById("tituloVentana").textContent = f.titulo;
+  document.getElementById("errorVentana").textContent = "";
+  document.getElementById("campos").innerHTML = f.campos.map(c => c.tipo === "checkbox"
+    ? `<label class="check"><input type="checkbox" name="${c.nombre}">${c.etiqueta}</label>`
+    : c.tipo === "select"
+    ? `<label>${c.etiqueta}<select name="${c.nombre}">${c.opciones.map(([v, n]) => `<option value="${v}">${n}</option>`).join("")}</select></label>`
+    : `<label>${c.etiqueta}<input name="${c.nombre}" ${c.tipo === "time" ? 'type="time"' : 'inputmode="decimal"'}></label>`).join("");
+  document.getElementById("ventana").showModal();
+}
+
+function cerrar() { document.getElementById("ventana").close(); cargar(); }
+
+document.getElementById("formRegistro").addEventListener("submit", async e => {
+  e.preventDefault();
+  const datos = {};
+  FORMULARIOS[abierto.tipo].campos.forEach(c => {
+    const el = e.target.elements[c.nombre];
+    datos[c.nombre] = c.tipo === "checkbox" ? el.checked : el.value.trim();
+  });
+  let ruta = "registro", cuerpo = Object.assign({ tipo: abierto.tipo }, datos);
+  if (abierto.tipo === "sofa") {
+    const { sofa_basal, ...lab } = datos;
+    ruta = "sofa"; cuerpo = { sofa_lab: lab, sofa_basal };
+  } else if (abierto.tipo === "signos") {
+    ruta = "signos"; cuerpo = datos;
+  }
+  const r = await fetch(`/api/pacientes/${abierto.id}/${ruta}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
+  if (r.ok) return cerrar();
+  document.getElementById("errorVentana").textContent = (await r.json()).error;
+});
+
+async function verTexto(id, cerrando) {
+  abierto = { id, tipo: "texto" };
+  const r = await (await fetch(`/api/pacientes/${id}/texto`)).json();
+  document.getElementById("tituloTexto").textContent = cerrando ? "Cerrar Código Sepsis" : "Texto para la ficha";
+  document.getElementById("eligeDestino").hidden = !cerrando;
+  document.getElementById("confirmarCierre").hidden = !cerrando;
+  document.getElementById("destino").value = "";
+  document.getElementById("errorTexto").textContent = "";
+  document.getElementById("texto").value = r.texto;
+  document.getElementById("enlacePdf").href = `/api/pacientes/${id}/pdf`;
+  document.getElementById("ventanaTexto").showModal();
+}
+
+async function confirmarCierre() {
+  const destino = document.getElementById("destino").value;
+  const r = await fetch(`/api/pacientes/${abierto.id}/cerrar`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ destino }) });
+  const json = await r.json();
+  if (!r.ok) { document.getElementById("errorTexto").textContent = json.error; return; }
+  document.getElementById("tituloTexto").textContent = "Código cerrado · copie el texto o descargue el PDF";
+  document.getElementById("eligeDestino").hidden = true;
+  document.getElementById("confirmarCierre").hidden = true;
+  document.getElementById("texto").value = json.texto;
+}
+
+function copiar() {
+  const area = document.getElementById("texto");
+  area.select();
+  (navigator.clipboard ? navigator.clipboard.writeText(area.value) : Promise.reject()).catch(() => document.execCommand("copy"));
+  document.getElementById("errorTexto").textContent = "Texto copiado.";
+}
+
+function cerrarTexto() { document.getElementById("ventanaTexto").close(); cargar(); }
+// Esc también cierra la ventana: al refrescar se revisa si queda alguna abierta (no depende del evento "close").
+
+async function cargarCerrados() {
+  const lista = await (await fetch("/api/cerrados")).json();
+  document.getElementById("cerrados").innerHTML = lista.length ? `<h2>Cerrados</h2><ul>${lista.map(p =>
+    `<li>Box ${esc(p.paciente.box)} · ${esc(p.paciente.iniciales)} · T0 ${esc(p.horas.t0.slice(11))} · cierre ${esc(p.cierre.hora.slice(11))} · ${esc(p.cierre.destino)}
+     <button type="button" onclick="verTexto('${p.id}', false)">Texto</button><a href="/api/pacientes/${p.id}/pdf">PDF</a></li>`).join("")}</ul>` : "";
+}
+
+async function cargar() {
+  if (document.querySelector("dialog[open]")) return;  // No refrescar mientras hay una ventana abierta.
+  document.getElementById("hora").textContent = new Date().toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit", hour12: false });
+  try {
+    const lista = await (await fetch("/api/pacientes")).json();
+    document.getElementById("tablero").innerHTML = lista.length ? lista.map(tarjeta).join("")
+      : `<p class="vacio">Sin códigos activos.</p>`;
+    await cargarCerrados();
+  } catch (e) {
+    document.getElementById("tablero").innerHTML = `<p class="vacio">No se pudieron leer los datos guardados en esta tablet.</p>`;
+  }
+}
+cargar();
+setInterval(cargar, 30000);
+</script>
+</body>
+</html>
