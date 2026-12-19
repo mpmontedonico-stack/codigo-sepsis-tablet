@@ -1,6 +1,6 @@
 // Código Sepsis · versión tablet: guarda la app en la tablet para que abra sin internet.
 // Al cambiar cualquier archivo de la app, subir VERSION para que la tablet tome la nueva.
-const VERSION = "codigo-sepsis-tablet-1";
+const VERSION = "codigo-sepsis-tablet-2";
 const ARCHIVOS = ["index.html", "tablero.html", "logica.js", "api-local.js", "manifest.json", "icono-192.png", "icono-512.png"];
 self.addEventListener("install", e => e.waitUntil(caches.open(VERSION).then(c => c.addAll(ARCHIVOS)).then(() => self.skipWaiting())));
 self.addEventListener("activate", e => e.waitUntil(

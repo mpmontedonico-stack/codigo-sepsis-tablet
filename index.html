@@ -44,6 +44,13 @@
   .aviso-error { margin-top:12px; padding:12px; border-radius:10px; background:#fff4cc; color:#5c3d00; border:3px solid var(--amarillo); font-size:17px; font-weight:800; }
   .campo-error { border:3px solid var(--rojo) !important; background:#fdecea; }
   .ir-tablero { display:block; margin-top:12px; padding:14px; border-radius:10px; background:var(--verde); color:#fff; font-size:18px; font-weight:800; text-align:center; text-decoration:none; }
+  .guardar-sin { margin-top:12px; padding:12px; border-radius:10px; background:#fff; border:2px dashed var(--suave); color:var(--texto); }
+  .guardar-sin strong { display:block; margin-bottom:8px; font-size:17px; }
+  .guardar-sin label { margin-bottom:8px; }
+  .guardar-sin select, .guardar-sin input { font-size:16px; width:100%; }
+  .btn-tamizar { width:100%; font-size:18px; font-weight:700; padding:12px; background:var(--texto); color:#fff; border:none; }
+  .reeval { margin:0 0 12px; padding:10px 12px; border-radius:8px; background:#e8f0fb; border:1px solid var(--azul); font-weight:600; }
+  .lista button { font-size:14px; padding:4px 8px; margin-left:6px; }
   .pie { grid-column:1/-1; font-size:13px; color:var(--suave); text-align:center; }
 </style>
 <link rel="manifest" href="manifest.json">
@@ -64,6 +71,7 @@
   <section>
     <h2>Datos de triage (enfermería)</h2>
     <form id="f" autocomplete="off" onsubmit="return false">
+      <div id="avisoReeval" class="reeval" hidden></div>
       <fieldset><legend>Paciente</legend>
         <div class="grilla">
           <label>Iniciales (solo letras)<input name="iniciales" placeholder="JPR" maxlength="12"></label>
@@ -108,6 +116,8 @@
     <div id="accion"></div>
     <h2 style="margin-top:20px">Códigos activos</h2>
     <ul class="lista" id="activos"><li>Sin códigos activos.</li></ul>
+    <h2 style="margin-top:20px">Tamizados sin activar (últimas 24 h)</h2>
+    <ul class="lista" id="tamizados"><li>Sin tamizajes guardados.</li></ul>
   </section>
 
   <p class="pie">Activación: sospecha de infección y NEWS2 ≥ 5 o 3 puntos en un parámetro; NEWS2 ≥ 7 es emergencia (Código Sepsis p. 6–7). Herramienta de apoyo; la decisión clínica es de la médica tratante.</p>
@@ -116,6 +126,8 @@
 <script>
 const f = document.getElementById("f");
 const sino = { sospecha_infeccion: null, oxigeno: false };
+let reevalua = null;   // id del tamizaje que se está reevaluando
+let MOTIVOS = [], CON_NOTA = [];
 const PACIENTE = ["iniciales", "rut_parcial", "box", "edad", "peso_kg", "talla_cm", "foco"];
 const SIGNOS = ["fr", "spo2", "escala_spo2", "pas", "pam", "fc", "conciencia", "temp"];
 const NOMBRE = { fr: "FR", spo2: "SpO₂", escala_spo2: "escala SpO₂", oxigeno: "oxígeno", pas: "PAS", pam: "PAM",
@@ -128,7 +140,7 @@ function cuerpo() {
   const signos = { oxigeno: sino.oxigeno };
   PACIENTE.forEach(k => paciente[k] = f.elements[k].value.trim());
   SIGNOS.forEach(k => signos[k] = f.elements[k].value.trim());
-  return { paciente, signos };
+  return { paciente, signos, reevaluacion_de: reevalua };
 }
 
 async function api(ruta, datos) {
@@ -157,7 +169,8 @@ async function evaluar() {
   const filas = json.detalle.map(d => `<tr><td>${esc(d[0])}</td><td>${esc(d[1])}</td><td class="p ${d[2] === 3 ? "p3" : ""}">${d[2] == null ? "–" : d[2]}</td></tr>`).join("");
   res.innerHTML = `${aviso}<div><span class="total">${r.news2}</span> puntos${r.news2_parcial ? " (parcial)" : ""} · riesgo ${esc(r.banda.toLowerCase())}</div><table>${filas}</table>`;
   if (r.activa === "FALTAN DATOS" && sino.sospecha_infeccion !== null) {
-    accion.innerHTML = `<div class="banner no"><strong>No cumple aún: completar datos</strong>Con lo ingresado no alcanza el criterio, pero los datos que faltan pueden sumar puntos. No descarta sepsis.</div>`;
+    accion.innerHTML = `<div class="banner no"><strong>No cumple aún: completar datos</strong>Con lo ingresado no alcanza el criterio, pero los datos que faltan pueden sumar puntos. No descarta sepsis.</div>` + bloqueGuardar("Faltan datos, se reevaluará");
+    activarGuardar();
   } else if (sino.sospecha_infeccion === null) {
     accion.innerHTML = `<div class="banner no"><strong>¿Hay sospecha de infección?</strong>Marque Sí o No para decidir la activación.</div>`;
   } else if (r.activa === "SI" || r.activa === "EMERGENCIA") {
@@ -165,11 +178,75 @@ async function evaluar() {
     const titulo = r.activa === "EMERGENCIA" ? "EMERGENCIA · NEWS2 ≥ 7 · avisar a médico de inmediato" : "Cumple criterio de Código Sepsis";
     accion.innerHTML = `<div class="banner ${clase}"><strong>${titulo}</strong>
       <button class="activar" id="btnActivar" type="button">Activar Código Sepsis (inicia T0)</button>
-      <div id="errActivar" class="aviso-error" hidden></div></div>`;
+      <div id="errActivar" class="aviso-error" hidden></div></div>` + bloqueGuardar("Cumple criterio, la médica decide no activar");
     document.getElementById("btnActivar").onclick = activar;
+    activarGuardar();
   } else {
-    accion.innerHTML = `<div class="banner no"><strong>No cumple criterio de activación</strong>Reevaluar según NEWS2 y clínica.</div>`;
+    accion.innerHTML = `<div class="banner no"><strong>No cumple criterio de activación</strong>Reevaluar según NEWS2 y clínica.</div>`
+      + bloqueGuardar(sino.sospecha_infeccion === false ? "Sin sospecha de infección" : "No cumple criterio (NEWS2 < 5 y ningún parámetro en 3)");
+    activarGuardar();
   }
+}
+
+// Guardar el tamizaje aunque no se active el código (queda en el registro y en el CSV).
+function bloqueGuardar(motivoSugerido) {
+  const ops = MOTIVOS.map(m => `<option${m === motivoSugerido ? " selected" : ""}>${esc(m)}</option>`).join("");
+  return `<div class="guardar-sin"><strong>Guardar tamizaje sin activar</strong>
+    <label>Motivo<select id="motivo">${ops}</select></label>
+    <label id="lblNota">Nota breve (sin nombres ni RUT)<input id="nota" maxlength="150"></label>
+    <button class="btn-tamizar" id="btnTamizar" type="button">Guardar sin activar</button>
+    <div id="errTamizar" class="aviso-error" hidden></div></div>`;
+}
+function activarGuardar() {
+  const sel = document.getElementById("motivo"), lbl = document.getElementById("lblNota");
+  const ver = () => { lbl.firstChild.textContent = CON_NOTA.includes(sel.value) ? "Nota breve, obligatoria (sin nombres ni RUT)" : "Nota breve, opcional (sin nombres ni RUT)"; };
+  sel.onchange = ver; ver();
+  document.getElementById("btnTamizar").onclick = guardarTamizaje;
+}
+async function guardarTamizaje() {
+  const btn = document.getElementById("btnTamizar");
+  btn.disabled = true;
+  const datos = Object.assign(cuerpo(), { motivo: document.getElementById("motivo").value, nota: document.getElementById("nota").value });
+  const { estado, json } = await api("/api/tamizados", datos);
+  if (estado !== 201) {
+    document.querySelectorAll(".campo-error").forEach(e => e.classList.remove("campo-error"));
+    const a = AYUDA.find(([, re]) => re.test(json.error || ""));
+    if (a) f.elements[a[0]].classList.add("campo-error");
+    const caja = document.getElementById("errTamizar");
+    caja.textContent = "⚠ No se guardó. " + ((a && a[2]) || json.error);
+    caja.hidden = false; btn.disabled = false; return;
+  }
+  document.getElementById("accion").innerHTML = `<div class="ok"><strong>Tamizaje guardado sin activar</strong><br>
+    ${esc(json.paciente.iniciales)} · ${esc(json.paciente.rut_parcial)} · box ${esc(json.paciente.box)} · ${esc(json.registrado.slice(11))} · NEWS2 ${json.news2 == null ? "–" : json.news2}<br>
+    Motivo: ${esc(json.motivo)}. Repetir NEWS2 según evolución; si cambia, use «Reevaluar» en la lista.
+    <p><button type="button" onclick="nuevo()">Nuevo paciente</button></p></div>`;
+  cargarTamizados();
+}
+
+async function cargarTamizados() {
+  const { json } = await api("/api/tamizados");
+  const limite = Date.now() - 24 * 3600 * 1000;
+  // registrado es hora de pared "AAAA-MM-DD HH:MM"; se compara como hora local de la tablet.
+  const recientes = json.filter(t => new Date(t.registrado.replace(" ", "T")).getTime() >= limite);
+  const ul = document.getElementById("tamizados");
+  ul.innerHTML = recientes.length ? recientes.map(t => `<li><strong>Box ${esc(t.paciente.box)}</strong> · ${esc(t.paciente.iniciales)} · ${esc(t.registrado.slice(11))} · NEWS2 ${t.news2 == null ? "–" : t.news2} · ${esc(t.motivo)}
+      <button type="button" onclick="reevaluar('${t.id}')">Reevaluar</button></li>`).join("")
+    : "<li>Sin tamizajes guardados.</li>";
+}
+
+// Reevaluar: carga los datos del paciente (no los signos) para tomar un NEWS2 nuevo.
+async function reevaluar(id) {
+  const { json } = await api("/api/tamizados");
+  const t = json.find(x => x.id === id);
+  if (!t) return;
+  nuevo();
+  reevalua = id;
+  PACIENTE.forEach(k => { if (t.paciente[k] != null) f.elements[k].value = t.paciente[k]; });
+  sino.sospecha_infeccion = t.paciente.sospecha_infeccion; marcar();
+  const av = document.getElementById("avisoReeval");
+  av.textContent = `Reevaluación del tamizaje de las ${t.registrado.slice(11)} (box ${t.paciente.box}). Ingrese los signos vitales nuevos.`;
+  av.hidden = false;
+  window.scrollTo(0, 0);
 }
 
 async function activar() {
@@ -201,6 +278,7 @@ function errorActivar(msg) {
 
 function nuevo() {
   f.reset(); sino.sospecha_infeccion = null; sino.oxigeno = false; marcar();
+  reevalua = null; document.getElementById("avisoReeval").hidden = true;
   document.getElementById("res").textContent = "Complete los signos vitales.";
   document.getElementById("accion").innerHTML = "";
 }
@@ -222,8 +300,9 @@ document.querySelectorAll(".sino button").forEach(b => b.onclick = () => {
 });
 f.addEventListener("input", programar);
 f.addEventListener("input", e => e.target.classList.remove("campo-error"));
-cargarActivos();
-setInterval(cargarActivos, 30000);
+api("/api/motivos").then(({ json }) => { MOTIVOS = json.motivos; CON_NOTA = json.con_nota; });
+cargarActivos(); cargarTamizados();
+setInterval(() => { cargarActivos(); cargarTamizados(); }, 30000);
 </script>
 </body>
 </html>

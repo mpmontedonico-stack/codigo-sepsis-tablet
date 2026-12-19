@@ -31,6 +31,20 @@
     escribir(lista);
     return copia;
   }
+  // Tamizados sin activar: van en una lista aparte para no mezclarse con el semáforo del tablero.
+  const CLAVE_TAM = "codigo-sepsis.tamizados.v1";
+  const MOTIVOS = ["No cumple criterio (NEWS2 < 5 y ningún parámetro en 3)", "Sin sospecha de infección",
+    "Faltan datos, se reevaluará", "Cumple criterio, la médica decide no activar", "Deterioro por otra causa", "Otro"];
+  const MOTIVO_CON_NOTA = ["Cumple criterio, la médica decide no activar", "Otro"];
+  function leerTam() {
+    try { const t = localStorage.getItem(CLAVE_TAM); return t ? JSON.parse(t) : []; }
+    catch (e) { sinGuardado = "Esta tablet no permite guardar datos en el navegador: los tamizajes NO quedan registrados."; return []; }
+  }
+  function escribirTam(lista) {
+    try { localStorage.setItem(CLAVE_TAM, JSON.stringify(lista)); }
+    catch (e) { sinGuardado = "No se pudo guardar en esta tablet (almacenamiento lleno o bloqueado)."; throw e; }
+  }
+  const idValido = v => typeof v === "string" && /^[0-9a-f]{8}$/.test(v);
   function nuevoId() {
     const b = new Uint8Array(4); crypto.getRandomValues(b);
     return [...b].map(x => x.toString(16).padStart(2, "0")).join("");
@@ -56,6 +70,11 @@
         lista.sort((a, b) => a.cierre.hora < b.cierre.hora ? 1 : a.cierre.hora > b.cierre.hora ? -1 : 0);
         return [200, lista];
       }
+      if (camino === "/api/tamizados") {
+        const lista = leerTam().slice().sort((a, b) => a.registrado < b.registrado ? 1 : a.registrado > b.registrado ? -1 : 0);
+        return [200, lista];
+      }
+      if (camino === "/api/motivos") return [200, { motivos: MOTIVOS, con_nota: MOTIVO_CON_NOTA }];
       const m = /^\/api\/pacientes\/([0-9a-f]{8})\/texto$/.exec(camino);
       if (m) {
         const reg = leer().find(r => r.id === m[1]);
@@ -80,8 +99,26 @@
         if (r.activa !== "SI" && r.activa !== "EMERGENCIA")
           return [409, { error: "No cumple criterio de activación (NEWS2 ≥ 5 o 3 en un parámetro, con sospecha de infección).", resultado: r }];
         const registro = Object.assign({}, caso, { id: nuevoId(), estado: "activo" });
+        if (idValido(cuerpo.reevaluacion_de)) registro.reevaluacion_de = cuerpo.reevaluacion_de;
         escribir(leer().concat([registro]));
         return [201, Object.assign({}, registro, { resultado: r })];
+      }
+      if (camino === "/api/tamizados") {
+        const caso = S.armar_caso(cuerpo, null, ahora);
+        S.identificacion(caso.paciente);
+        S.validar_box(caso.paciente.box);
+        const r = S.evaluar(caso);
+        if (r.invalidos && r.invalidos.length)
+          throw new S.ErrorValor("Hay valores fuera de rango: " + r.invalidos.map(S.etiqueta).join(", ") + ".");
+        const motivo = cuerpo.motivo, nota = typeof cuerpo.nota === "string" ? cuerpo.nota.trim().slice(0, 150) : "";
+        if (!MOTIVOS.includes(motivo)) throw new S.ErrorValor("Elegir el motivo de no activación.");
+        if (MOTIVO_CON_NOTA.includes(motivo) && !nota) throw new S.ErrorValor("Con este motivo, escribir una nota breve (sin nombres ni datos del paciente).");
+        const registro = { id: nuevoId(), registrado: F(ahora), paciente: caso.paciente, signos: caso.signos,
+          news2: r.news2, news2_parcial: !!r.news2_parcial, banda: r.banda || null, resultado_app: r.activa,
+          faltan: r.faltan || [], motivo, nota };
+        if (idValido(cuerpo.reevaluacion_de)) registro.reevaluacion_de = cuerpo.reevaluacion_de;
+        escribirTam(leerTam().concat([registro]));
+        return [201, registro];
       }
       const m = /^\/api\/pacientes\/([0-9a-f]{8})\/(registro|sofa|signos|cerrar)$/.exec(camino);
       if (!m) return [404, { error: "No existe." }];
@@ -161,6 +198,47 @@
     const m = /\/api\/pacientes\/([0-9a-f]{8})\/pdf$/.exec(a.getAttribute("href"));
     if (m) { e.preventDefault(); imprimir(m[1]); }
   }, true);
+
+  // ---------- Exportar CSV: todos los tamizados (activados y sin activar) ----------
+  // Separador ";" y BOM para que Excel en español lo abra en columnas.
+  function exportarCSV() {
+    const ahora = S.ahoraPared();
+    const SIG = ["fr", "spo2", "escala_spo2", "oxigeno", "pas", "pam", "fc", "conciencia", "temp"];
+    const cab = ["tipo", "fecha_hora", "iniciales", "rut_parcial", "box", "edad", "sospecha_infeccion", "foco",
+      "news2", "news2_parcial", "riesgo", "resultado_app", "motivo_no_activacion", "nota", ...SIG,
+      "estado_codigo", "destino_cierre", "reevaluacion_de", "id"];
+    const sn = v => v === true ? "Sí" : v === false ? "No" : "";
+    const filas = [];
+    leerTam().forEach(t => {
+      const p = t.paciente || {}, s = t.signos || {};
+      filas.push(["Tamizado sin activar", t.registrado, p.iniciales, p.rut_parcial, p.box, p.edad, sn(p.sospecha_infeccion), p.foco,
+        t.news2, sn(t.news2_parcial), t.banda, t.resultado_app, t.motivo, t.nota,
+        ...SIG.map(k => k === "oxigeno" ? sn(s[k]) : s[k]), "", "", t.reevaluacion_de, t.id]);
+    });
+    leer().forEach(reg => {
+      const p = reg.paciente || {}, s = reg.signos || {};
+      let r = {};
+      try { r = S.evaluar(S.caso_a_la_hora(reg, ahora)); } catch (e) { /* se exporta sin NEWS2 */ }
+      filas.push(["Código activado", reg.horas && reg.horas.t0, p.iniciales, p.rut_parcial, p.box, p.edad, sn(p.sospecha_infeccion), p.foco,
+        r.news2, sn(r.news2_parcial), r.banda, r.activa, "", "",
+        ...SIG.map(k => k === "oxigeno" ? sn(s[k]) : s[k]), reg.estado, reg.cierre ? reg.cierre.destino : "", reg.reevaluacion_de, reg.id]);
+    });
+    filas.sort((a, b) => String(a[1]) < String(b[1]) ? -1 : String(a[1]) > String(b[1]) ? 1 : 0);
+    const celda = v => {
+      let t = v == null ? "" : String(v);
+      if (typeof v === "number") t = t.replace(".", ",");
+      if (/^[=+\-@]/.test(t)) t = "'" + t;          // Evita que Excel lo lea como fórmula.
+      return /[;"\n\r]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+    };
+    const csv = "\uFEFF" + [cab, ...filas].map(f => f.map(celda).join(";")).join("\r\n");
+    const enlace = document.createElement("a");
+    enlace.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+    enlace.download = `codigo-sepsis-registro-${S.fmt(ahora).slice(0, 10)}.csv`;
+    document.body.appendChild(enlace); enlace.click(); enlace.remove();
+    setTimeout(() => URL.revokeObjectURL(enlace.href), 5000);
+    return filas.length;
+  }
+  window.exportarRegistroCSV = exportarCSV;
 
   // ---------- Aviso de versión tablet y funcionamiento sin internet ----------
   document.addEventListener("DOMContentLoaded", () => {

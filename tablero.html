@@ -57,6 +57,12 @@
   dialog select { font-size:18px; padding:8px; border:1px solid var(--borde); border-radius:6px; }
   dialog .acciones .guardar { background:var(--azul); color:#fff; border-color:var(--azul); font-weight:700; }
   .error { color:var(--rojo); font-weight:600; }
+  #tamizados { max-width:1400px; margin:0 auto; padding:0 16px 16px; }
+  #tamizados h2 { font-size:18px; }
+  #tamizados table { background:#fff; font-size:14px; }
+  #tamizados td:first-child { width:auto; }
+  .exportar { display:flex; flex-wrap:wrap; align-items:center; gap:10px; margin:6px 0 10px; }
+  .exportar button { font-size:16px; padding:10px 14px; border-radius:8px; border:none; background:var(--verde); color:#fff; font-weight:700; cursor:pointer; }
   .pie { text-align:center; font-size:13px; color:var(--suave); padding:0 16px 16px; }
 </style>
 <link rel="manifest" href="manifest.json">
@@ -94,6 +100,13 @@
   </div>
 </dialog>
 <section id="cerrados"></section>
+<section id="tamizados">
+  <h2>Registro de tamizajes</h2>
+  <div class="exportar"><button type="button" onclick="exportar()">Exportar CSV (todos los tamizados)</button>
+    <span id="resumen"></span></div>
+  <p id="msgExport" class="hecho"></p>
+  <div id="listaTamizados"></div>
+</section>
 <p class="pie">Plazos desde T0: lactato ≤ 30 min, antibiótico ≤ 60 min, cristaloide 30 mL/kg ≤ 3 h si hay hipoperfusión (Código Sepsis p. 10–12). Semáforo: 🟢 &gt; 50 % del plazo · 🟡 25–50 % · 🔴 &lt; 25 % · ⛔ vencido. Se actualiza cada 30 s. Herramienta de apoyo; la decisión clínica es de la médica tratante.</p>
 
 <script>
@@ -245,6 +258,22 @@ async function cargarCerrados() {
      <button type="button" onclick="verTexto('${p.id}', false)">Texto</button><a href="/api/pacientes/${p.id}/pdf">PDF</a></li>`).join("")}</ul>` : "";
 }
 
+function exportar() {
+  const n = window.exportarRegistroCSV();
+  document.getElementById("msgExport").textContent = n ? `Exportados ${n} registros. Guarde el archivo fuera de la tablet y bórrelo de Descargas.` : "No hay registros para exportar.";
+}
+
+async function cargarTamizados() {
+  const [tam, act, cer] = await Promise.all(["/api/tamizados", "/api/pacientes", "/api/cerrados"].map(async u => (await fetch(u)).json()));
+  const activados = act.length + cer.length;
+  document.getElementById("resumen").textContent = `${tam.length + activados} tamizados en esta tablet: ${activados} con código activado, ${tam.length} sin activar.`;
+  const ultimos = tam.slice(0, 50);
+  document.getElementById("listaTamizados").innerHTML = ultimos.length ? `<p class="hecho">Sin activar · últimos ${ultimos.length}</p><table>${ultimos.map(t =>
+    `<tr><td>${esc(t.registrado)}</td><td>Box ${esc(t.paciente.box)} · ${esc(t.paciente.iniciales)} · ${esc(t.paciente.rut_parcial)}</td>
+     <td>NEWS2 ${t.news2 == null ? "–" : t.news2}${t.news2_parcial ? " parcial" : ""}</td><td>${esc(t.motivo)}${t.nota ? " · " + esc(t.nota) : ""}${t.reevaluacion_de ? " · reevaluación" : ""}</td></tr>`).join("")}</table>`
+    : `<p class="hecho">Aún no hay tamizajes guardados sin activar.</p>`;
+}
+
 async function cargar() {
   if (document.querySelector("dialog[open]")) return;  // No refrescar mientras hay una ventana abierta.
   document.getElementById("hora").textContent = new Date().toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit", hour12: false });
@@ -253,6 +282,7 @@ async function cargar() {
     document.getElementById("tablero").innerHTML = lista.length ? lista.map(tarjeta).join("")
       : `<p class="vacio">Sin códigos activos.</p>`;
     await cargarCerrados();
+    await cargarTamizados();
   } catch (e) {
     document.getElementById("tablero").innerHTML = `<p class="vacio">No se pudieron leer los datos guardados en esta tablet.</p>`;
   }
