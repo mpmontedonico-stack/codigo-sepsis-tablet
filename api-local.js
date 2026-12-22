@@ -52,6 +52,31 @@
   // Pedir al navegador que no borre estos datos por falta de espacio.
   try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch (e) { /* sin efecto */ }
 
+  // ---------- Hora de sospecha y Ley de Urgencia (protocolo v0.2, secciones 4, 5.1 y 6) ----------
+  const LDU = ["Corresponde", "No corresponde", "Excluido"];
+  const LDU_PLAZO = 360; // 6 h desde la primera atención médica
+  const mins = (a, b) => Math.floor((S.hora(b) - S.hora(a)) / 60000);
+  // HH:MM más reciente que no pase de "tope" (cruza la medianoche); máximo 12 h hacia atrás.
+  function horaAntes(texto, tope, nombre) {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(texto || "")) throw new S.ErrorValor(`Indicar ${nombre} (HH:MM).`);
+    let h = S.hora(S.fmt(tope).slice(0, 11) + texto);
+    if (h > tope) h -= 86400000;
+    if (tope - h > 12 * 3600000) throw new S.ErrorValor(`Revisar ${nombre}: queda en el futuro, fuera de orden o a más de 12 h.`);
+    return S.fmt(h);
+  }
+  const sospecha = (cuerpo, tope) => cuerpo.sospecha_hora ? horaAntes(cuerpo.sospecha_hora, tope, "la hora de la sospecha") : null;
+  function lineasExtra(reg) {
+    const l = [], u = reg.ley_urgencia;
+    if (reg.sospecha_hora) l.push(`Sospecha: ${reg.sospecha_hora.slice(11)} (${mins(reg.sospecha_hora, reg.horas.t0)} min antes de T0).`);
+    if (u) l.push(`Ley de Urgencia evaluada ${u.hora.slice(11)}: ${u.resultado.toLowerCase()} (1.ª atención médica ${u.primera_atencion.slice(11)}).`);
+    return l;
+  }
+  function textoCompleto(reg, ahora) {
+    const l = S.texto_cierre(reg, ahora).split("\n");
+    l.splice(l.length - 1, 0, ...lineasExtra(reg));
+    return l.join("\n");
+  }
+
   // ---------- Rutas (= Manejador.do_GET / do_POST) ----------
   function responder(estado, cuerpo) {
     return Promise.resolve({ status: estado, ok: estado >= 200 && estado < 300,
@@ -78,7 +103,7 @@
       const m = /^\/api\/pacientes\/([0-9a-f]{8})\/texto$/.exec(camino);
       if (m) {
         const reg = leer().find(r => r.id === m[1]);
-        return reg ? [200, { texto: S.texto_cierre(reg, ahora) }] : [404, { error: "Paciente no encontrado." }];
+        return reg ? [200, { texto: textoCompleto(reg, ahora) }] : [404, { error: "Paciente no encontrado." }];
       }
       return [404, { error: "No existe." }];
     }
@@ -98,7 +123,7 @@
         }
         if (r.activa !== "SI" && r.activa !== "EMERGENCIA")
           return [409, { error: "No cumple criterio de activación (NEWS2 ≥ 5 o 3 en un parámetro, con sospecha de infección).", resultado: r }];
-        const registro = Object.assign({}, caso, { id: nuevoId(), estado: "activo" });
+        const registro = Object.assign({}, caso, { id: nuevoId(), estado: "activo", sospecha_hora: sospecha(cuerpo, ahora), ley_urgencia: null });
         if (idValido(cuerpo.reevaluacion_de)) registro.reevaluacion_de = cuerpo.reevaluacion_de;
         escribir(leer().concat([registro]));
         return [201, Object.assign({}, registro, { resultado: r })];
@@ -115,18 +140,32 @@
         if (MOTIVO_CON_NOTA.includes(motivo) && !nota) throw new S.ErrorValor("Con este motivo, escribir una nota breve (sin nombres ni datos del paciente).");
         const registro = { id: nuevoId(), registrado: F(ahora), paciente: caso.paciente, signos: caso.signos,
           news2: r.news2, news2_parcial: !!r.news2_parcial, banda: r.banda || null, resultado_app: r.activa,
-          faltan: r.faltan || [], motivo, nota };
+          faltan: r.faltan || [], motivo, nota, sospecha_hora: sospecha(cuerpo, ahora) };
         if (idValido(cuerpo.reevaluacion_de)) registro.reevaluacion_de = cuerpo.reevaluacion_de;
         escribirTam(leerTam().concat([registro]));
         return [201, registro];
       }
-      const m = /^\/api\/pacientes\/([0-9a-f]{8})\/(registro|sofa|signos|cerrar)$/.exec(camino);
+      const m = /^\/api\/pacientes\/([0-9a-f]{8})\/(registro|sofa|signos|cerrar|sospecha|ley-urgencia)$/.exec(camino);
       if (!m) return [404, { error: "No existe." }];
       const [, pid, accion] = m, hora = F(ahora);
       let cambio;
       if (accion === "cerrar") {
         if (!cuerpo || !S.DESTINOS.includes(cuerpo.destino)) throw new S.ErrorValor("Indicar el destino: " + S.DESTINOS.join(", ") + ".");
         cambio = reg => { S.abierto(reg); reg.estado = "cerrado"; reg.cierre = { hora, destino: cuerpo.destino }; };
+      } else if (accion === "sospecha") {
+        // Se puede completar después de cerrar: es un dato de registro, no cambia la evaluación clínica.
+        cambio = reg => {
+          if (!cuerpo || !cuerpo.hora) throw new S.ErrorValor("Indicar la hora de la sospecha (HH:MM).");
+          reg.sospecha_hora = horaAntes(cuerpo.hora, S.hora(reg.horas.t0), "la hora de la sospecha");
+          (reg.historial = reg.historial || []).push({ registrado: hora, tipo: "sospecha", dato: reg.sospecha_hora });
+        };
+      } else if (accion === "ley-urgencia") {
+        cambio = reg => {
+          if (!cuerpo || !LDU.includes(cuerpo.resultado)) throw new S.ErrorValor("Elegir el resultado de la evaluación.");
+          const ev = cuerpo.hora ? horaAntes(cuerpo.hora, ahora, "la hora de la evaluación") : hora;
+          reg.ley_urgencia = { hora: ev, primera_atencion: horaAntes(cuerpo.primera_atencion, S.hora(ev), "la hora de la 1.ª atención médica"), resultado: cuerpo.resultado };
+          (reg.historial = reg.historial || []).push({ registrado: hora, tipo: "ley_urgencia", dato: reg.ley_urgencia });
+        };
       } else if (accion === "registro") {
         cambio = reg => { S.abierto(reg); const [tipo, dato] = S.aplicar_registro(reg, cuerpo, ahora); (reg.historial = reg.historial || []).push({ registrado: hora, tipo, dato }); };
       } else if (accion === "signos") {
@@ -137,7 +176,7 @@
       }
       const reg = actualizar(pid, cambio);
       if (reg === null) return [404, { error: "Paciente no encontrado." }];
-      if (accion === "cerrar") return [200, Object.assign(S.para_tablero(reg, ahora), { texto: S.texto_cierre(reg, ahora) })];
+      if (accion === "cerrar") return [200, Object.assign(S.para_tablero(reg, ahora), { texto: textoCompleto(reg, ahora) })];
       return [200, S.para_tablero(reg, ahora)];
     } catch (e) {
       if (e instanceof S.ErrorCerrado) return [409, { error: "El código está cerrado: no admite cambios." }];
@@ -169,7 +208,7 @@
     if (!reg) return alert("Paciente no encontrado.");
     const ahora = S.ahoraPared(), caso = S.caso_a_la_hora(reg, ahora);
     const r = S.evaluar(caso), tabla = filas => `<table>${filas.map(f => `<tr><td>${escH(f[0])}</td><td>${escH(f[1])}</td><td class="p">${f[2] == null ? "–" : f[2]}</td></tr>`).join("")}</table>`;
-    let html = `<h1>Código Sepsis · Clínica RedSalud Elqui</h1><pre>${escH(S.texto_cierre(reg, ahora))}</pre>`;
+    let html = `<h1>Código Sepsis · Clínica RedSalud Elqui</h1><pre>${escH(textoCompleto(reg, ahora))}</pre>`;
     if (r.news2 !== null) html += `<h2>NEWS2</h2>${tabla(S.news2_detalle(caso.signos))}`;
     if (r.sofa !== null) {
       const na = caso.horas.noradrenalina ? caso.horas.noradrenalina.dosis_mcg_kg_min : null;
@@ -198,6 +237,58 @@
     const m = /\/api\/pacientes\/([0-9a-f]{8})\/pdf$/.exec(a.getAttribute("href"));
     if (m) { e.preventDefault(); imprimir(m[1]); }
   }, true);
+
+  // ---------- Tablero: botones de Ley de Urgencia y hora de sospecha en cada código ----------
+  // Se agregan desde aquí, sobre las tarjetas ya dibujadas, para no tocar tablero.html.
+  function agregarBotones() {
+    const lista = leer();
+    document.querySelectorAll('#tablero a[href$="/pdf"], #cerrados a[href$="/pdf"]').forEach(a => {
+      const m = /([0-9a-f]{8})\/pdf$/.exec(a.getAttribute("href")), reg = m && lista.find(r => r.id === m[1]);
+      const cont = a.parentNode;
+      if (!reg || cont.querySelector(".extra-ldu")) return;
+      const u = reg.ley_urgencia, boton = (t, tipo) => {
+        const b = document.createElement("button"); b.type = "button"; b.className = "extra-ldu"; b.textContent = t;
+        b.onclick = () => abrirExtra(reg.id, tipo); cont.appendChild(b); return b;
+      };
+      const b = boton(u ? "Ley de Urgencia: " + u.resultado.toLowerCase() : "Evaluar Ley de Urgencia", "ley-urgencia");
+      if (!u) { b.style.borderColor = "#b42318"; b.style.color = "#b42318"; b.style.fontWeight = "700"; }
+      if (!reg.sospecha_hora) boton("Hora de sospecha", "sospecha");
+      const tarjeta = a.closest(".tarjeta");
+      if (tarjeta && (u || reg.sospecha_hora)) {
+        const d = document.createElement("div"); d.className = "hecho";
+        let t = lineasExtra(reg).join(" ");
+        if (u) {
+          const dem = mins(u.primera_atencion, u.hora);
+          if (dem > LDU_PLAZO) t += " Evaluada fuera del plazo de 6 h.";
+          else if (u.resultado === "Corresponde") t += ` Certificar antes de las ${S.fmt(S.hora(u.primera_atencion) + LDU_PLAZO * 60000).slice(11)}.`;
+        }
+        d.textContent = t;
+        cont.parentNode.insertBefore(d, tarjeta.querySelector(".botones"));
+      }
+    });
+  }
+  function abrirExtra(id, tipo) {
+    let v = document.getElementById("ventanaExtra");
+    if (!v) { v = document.createElement("dialog"); v.id = "ventanaExtra"; document.body.appendChild(v); }
+    const u = (leer().find(r => r.id === id) || {}).ley_urgencia, val = t => t ? t.slice(11) : "";
+    v.innerHTML = `<form><h3>${tipo === "sospecha" ? "Hora de la sospecha" : "Ley de Urgencia"}</h3>` + (tipo === "sospecha"
+      ? `<label>Hora de triage o de NEWS2 alterado<input type="time" name="hora"></label>`
+      : `<label>Hora de la 1.ª atención médica<input type="time" name="primera_atencion" value="${val(u && u.primera_atencion)}"></label>
+         <label>Hora de la evaluación (vacío = ahora)<input type="time" name="hora" value="${val(u && u.hora)}"></label>
+         <label>Resultado<select name="resultado"><option value=""></option>${LDU.map(o => `<option${u && u.resultado === o ? " selected" : ""}>${o}</option>`).join("")}</select></label>
+         <p class="hecho">Plazo: 6 h desde la 1.ª atención médica. Este registro no reemplaza el certificado firmado ni el DAU.</p>`)
+      + `<p class="error"></p><div class="acciones"><button type="button">Cancelar</button><button type="submit" class="guardar">Guardar</button></div></form>`;
+    const fin = () => { v.close(); if (typeof window.cargar === "function") window.cargar(); };
+    v.querySelector("button[type=button]").onclick = fin;
+    v.querySelector("form").onsubmit = async e => {
+      e.preventDefault();
+      const datos = {}; [...e.target.elements].forEach(c => { if (c.name) datos[c.name] = c.value; });
+      const r = await window.fetch(`/api/pacientes/${id}/${tipo}`, { method: "POST", body: JSON.stringify(datos) });
+      if (r.ok) return fin();
+      v.querySelector(".error").textContent = (await r.json()).error;
+    };
+    v.showModal();
+  }
 
   // ---------- Exportar CSV: todos los tamizados (activados y sin activar) ----------
   // Separador ";" y BOM para que Excel en español lo abra en columnas.
@@ -249,6 +340,15 @@
     aviso.textContent = sinGuardado || "Versión tablet: los datos quedan guardados solo en esta tablet y no se envían a ningún lado. No borre los datos del navegador.";
     const ref = document.querySelector(".prototipo") || document.body.firstChild;
     ref.parentNode.insertBefore(aviso, ref.nextSibling);
+    // Enlace a los indicadores de cumplimiento (solo en el tablero).
+    if (document.getElementById("tablero")) {
+      const ind = document.createElement("a");
+      ind.href = "indicadores.html"; ind.textContent = "Indicadores →";
+      document.querySelector("header").appendChild(ind);
+      const obs = new MutationObserver(agregarBotones);
+      ["tablero", "cerrados"].forEach(i => { const e = document.getElementById(i); if (e) obs.observe(e, { childList: true }); });
+      agregarBotones(); // El primer dibujo puede ocurrir antes de empezar a observar.
+    }
   });
   if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1"))
     navigator.serviceWorker.register("sw.js").catch(() => { /* sin modo sin internet; la app funciona igual */ });

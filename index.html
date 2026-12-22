@@ -88,6 +88,7 @@
           <label>Foco probable
             <select name="foco"><option value=""></option><option>respiratorio</option><option>urinario</option><option>abdominal</option><option>piel y partes blandas</option><option>sistema nervioso central</option><option>catéter o dispositivo</option><option>desconocido</option></select>
           </label>
+          <label>Hora de la sospecha (triage o NEWS2 alterado)<input name="sospecha_hora" type="time"></label>
         </div>
       </fieldset>
       <fieldset><legend>Signos vitales (NEWS2)</legend>
@@ -140,7 +141,7 @@ function cuerpo() {
   const signos = { oxigeno: sino.oxigeno };
   PACIENTE.forEach(k => paciente[k] = f.elements[k].value.trim());
   SIGNOS.forEach(k => signos[k] = f.elements[k].value.trim());
-  return { paciente, signos, reevaluacion_de: reevalua };
+  return { paciente, signos, sospecha_hora: f.elements.sospecha_hora.value, reevaluacion_de: reevalua };
 }
 
 async function api(ruta, datos) {
@@ -242,6 +243,7 @@ async function reevaluar(id) {
   nuevo();
   reevalua = id;
   PACIENTE.forEach(k => { if (t.paciente[k] != null) f.elements[k].value = t.paciente[k]; });
+  if (t.sospecha_hora) f.elements.sospecha_hora.value = t.sospecha_hora.slice(11);
   sino.sospecha_infeccion = t.paciente.sospecha_infeccion; marcar();
   const av = document.getElementById("avisoReeval");
   av.textContent = `Reevaluación del tamizaje de las ${t.registrado.slice(11)} (box ${t.paciente.box}). Ingrese los signos vitales nuevos.`;
@@ -264,7 +266,7 @@ async function activar() {
 }
 
 // D49: error de activación grande y con el campo marcado; la app ya pone los puntos (servidor.formato_*).
-const AYUDA = [["iniciales", /iniciales/i, "Iniciales: escriba solo las letras, por ejemplo JPR (nunca el nombre completo)."],
+const AYUDA = [["sospecha_hora", /sospecha/i, null], ["iniciales", /iniciales/i, "Iniciales: escriba solo las letras, por ejemplo JPR (nunca el nombre completo)."],
                ["rut_parcial", /RUT/, "RUT: escriba los 2 primeros y los 2 últimos dígitos, por ejemplo 1245 (nunca el RUT completo)."],
                ["box", /box/i, null]];
 function errorActivar(msg) {

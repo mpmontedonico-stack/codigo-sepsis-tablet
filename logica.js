@@ -65,7 +65,7 @@
   const SIGNOS_REQUERIDOS = ["fr", "spo2", "escala_spo2", "oxigeno", "pas", "pam", "fc", "conciencia", "temp"];
   const PLAZO_LACTATO = 30, PLAZO_ATB = 60, PLAZO_VOLUMEN = 180, LACTATO_ALERTA = 120, LACTATO_MAXIMO = 240;
   const ORDEN_ALERTAS = ["FALTAN_DATOS", "VALOR_IMPOSIBLE", "NEWS2_ALTO_SIN_INFECCION", "VIGILAR_NEWS2",
-    "RED_SEGURIDAD_ATB_3H", "HEMOCULTIVO_POST_ATB", "REPETIR_LACTATO", "ADVERTENCIA_IMC",
+    "RED_SEGURIDAD_ATB_3H", "HEMOCULTIVO_POST_ATB", "REPETIR_LACTATO", "CONTROL_LACTATO", "ADVERTENCIA_IMC",
     "VOLUMEN_30ML_KG", "META_PAM_65", "META_PAM_60_65", "VASOPRESINA", "CONSIDERAR_HIDROCORTISONA"];
 
   // NEWS2 (CS p. 7)
@@ -168,7 +168,7 @@
   }
   function vacio(activa, alerta, extra) {
     return Object.assign({ news2: null, news2_parcial: null, banda: null, activa, sofa: null, delta_sofa: null, confirma_sepsis: null,
-      cuadro: activa, volumen_sugerido_ml: null, reloj: {}, alertas: [alerta] }, extra);
+      cuadro: activa, volumen_sugerido_ml: null, velocidad_sugerida_ml_h: null, reloj: {}, alertas: [alerta] }, extra);
   }
   const basal_sofa = p => nulo(p.sofa_basal) ? "0 asumido" : String(p.sofa_basal);
 
@@ -191,7 +191,7 @@
       confirma = delta >= 2;
     }
     const r = { news2: total, news2_parcial: parcial, banda: banda_news2(total, maximo), activa, sofa: puntaje_sofa,
-      delta_sofa: delta, confirma_sepsis: confirma, volumen_sugerido_ml: null, reloj: {}, alertas: [], faltan };
+      delta_sofa: delta, confirma_sepsis: confirma, volumen_sugerido_ml: null, velocidad_sugerida_ml_h: null, reloj: {}, alertas: [], faltan };
 
     if (activa === "NO") {
       r.cuadro = p.sospecha_infeccion ? "SIN ACTIVACION" : "NO CORRESPONDE";
@@ -207,7 +207,9 @@
     const cristaloide = vd(h.cristaloide) ? h.cristaloide : null;
     const ml = cristaloide ? cristaloide.ml : 0;
     const volumen_adecuado = meta_ml !== null && ml >= meta_ml;
-    if (hipoperfusion) r.volumen_sugerido_ml = meta_ml;
+    // D52 (decisión de la médica, 2026-12-19): meta 30 mL/kg en 3 h para todo código activado.
+    r.volumen_sugerido_ml = meta_ml;
+    r.velocidad_sugerida_ml_h = meta_ml !== null ? redondear(meta_ml / 3) : null;
 
     if (na && lactato_elevado && volumen_adecuado) r.cuadro = "SHOCK SEPTICO";
     else if (hipoperfusion) r.cuadro = "HIPOPERFUSION";
@@ -226,8 +228,10 @@
       if (atb === null && minutos(t0, ahora) > PLAZO_ATB) alertas.add("RED_SEGURIDAD_ATB_3H");
 
       const quedan_vol = PLAZO_VOLUMEN - minutos(t0, ahora);
-      if (!hipoperfusion) reloj.volumen = "No aplica";
-      else if (meta_ml === null) {
+      if (meta_ml === null && !pv(p.peso_kg)) {
+        reloj.volumen = "Falta el peso · " + pendiente(quedan_vol, PLAZO_VOLUMEN).toLowerCase();
+        alertas.add("VOLUMEN_30ML_KG");
+      } else if (meta_ml === null) {
         reloj.volumen = "Falta el peso a usar (IMC > 30) · " + pendiente(quedan_vol, PLAZO_VOLUMEN).toLowerCase();
         alertas.add("ADVERTENCIA_IMC"); alertas.add("VOLUMEN_30ML_KG");
       } else if (volumen_adecuado) {
@@ -238,7 +242,7 @@
         alertas.add("VOLUMEN_30ML_KG");
       }
 
-      if (!lactato_elevado) reloj.lactato_control = "No aplica";
+      if (!lactato) reloj.lactato_control = "Pendiente (tras el lactato inicial)";
       else {
         const h1 = hora(lactato.hora), control = vd(h.lactato_control) ? h.lactato_control : null;
         if (control) {
@@ -247,8 +251,8 @@
         } else {
           const alerta = h1 + LACTATO_ALERTA * 60000, maximo_h = h1 + LACTATO_MAXIMO * 60000;
           if (ahora < alerta) reloj.lactato_control = `Programado ${hm(alerta)} (máx. ${hm(maximo_h)})`;
-          else if (ahora <= maximo_h) { reloj.lactato_control = `Repetir ya (máx. ${hm(maximo_h)}) 🔴`; alertas.add("REPETIR_LACTATO"); }
-          else { reloj.lactato_control = `Vencido hace ${minutos(maximo_h, ahora)} min ⛔`; alertas.add("REPETIR_LACTATO"); }
+          else if (ahora <= maximo_h) { reloj.lactato_control = `Repetir ya (máx. ${hm(maximo_h)}) 🔴`; alertas.add(lactato_elevado ? "REPETIR_LACTATO" : "CONTROL_LACTATO"); }
+          else { reloj.lactato_control = `Vencido hace ${minutos(maximo_h, ahora)} min ⛔`; alertas.add(lactato_elevado ? "REPETIR_LACTATO" : "CONTROL_LACTATO"); }
         }
       }
       r.reloj = reloj;
@@ -295,6 +299,7 @@
       RED_SEGURIDAD_ATB_3H: `Antibiótico fuera de la 1ª hora: administrar de inmediato; obligatorio antes de las ${limite_atb} si se confirma sepsis (Código Sepsis p. 12).`,
       HEMOCULTIVO_POST_ATB: "Hemocultivos no tomados antes del antibiótico (Código Sepsis p. 10).",
       REPETIR_LACTATO: "Repetir lactato: el inicial fue > 2 mmol/L (Código Sepsis p. 10-11).",
+      CONTROL_LACTATO: "Lactato de control a las 2 h del inicial, máximo 4 h (decisión local D52; el protocolo lo exige solo si el inicial es > 2).",
       ADVERTENCIA_IMC: "IMC > 30: indicar el peso ajustado o ideal para calcular 30 mL/kg (Consenso 2026, Rec 10).",
       VOLUMEN_30ML_KG: `Completar cristaloide balanceado 30 mL/kg${volumen} en 3 h desde T0, guiado por respuesta; precaución en IC, ERC, SDRA, quirúrgico y adulto mayor (Código Sepsis p. 12 y 14).`,
       META_PAM_65: "Meta PAM ≥ 65 mmHg (Código Sepsis p. 13).",
@@ -308,7 +313,13 @@
     for (const [k, v] of Object.entries(r.reloj)) reloj[k] = v.slice(0, 1).toLowerCase() + v.slice(1);
     const lactato = vd(caso.horas.lactato) ? caso.horas.lactato : null;
     const partes = lactato ? [`lactato ${num(lactato.valor)} mmol/L a las ${hm(hora(lactato.hora))}: ${reloj.lactato}`] : [`lactato: ${reloj.lactato}`];
-    partes.push(`hemocultivos: ${reloj.hemocultivos}`, `antibiótico: ${reloj.antibiotico}`, `volumen: ${reloj.volumen}`);
+    const cri = vd(caso.horas.cristaloide) ? caso.horas.cristaloide : null;
+    let volumen = "volumen";
+    if (cri) {  // D52: inicio, velocidad y acumulado del cristaloide.
+      const velocidad = pv(cri.ml_h) ? ` a ${cri.ml_h} mL/h` : "";
+      volumen = `cristaloide desde las ${hm(hora(cri.inicio))}${velocidad}, ${cri.ml} mL acumulados`;
+    }
+    partes.push(`hemocultivos: ${reloj.hemocultivos}`, `antibiótico: ${reloj.antibiotico}`, `${volumen}: ${reloj.volumen}`);
     if (reloj.lactato_control !== "no aplica") partes.push(`control de lactato: ${reloj.lactato_control}`);
     return partes.map(sin_emojis);
   }
@@ -398,7 +409,7 @@
   function esObjeto(o) { return !!o && typeof o === "object" && !Array.isArray(o); }
 
   // Rangos de registro: [mínimo, máximo, cómo los escribe Python en el mensaje]
-  const RANGOS_REGISTRO = { valor: [0, 30, "0", "30"], ml: [1, 15000, "1", "15000"], dosis_mcg_kg_min: [0.01, 5, "0.01", "5"] };
+  const RANGOS_REGISTRO = { valor: [0, 30, "0", "30"], ml: [1, 15000, "1", "15000"], ml_h: [1, 3000, "1", "3000"], dosis_mcg_kg_min: [0.01, 5, "0.01", "5"] };
   const RANGOS_SOFA = { pao2: [20, 700, "20", "700"], fio2: [0.21, 1.0, "0.21", "1.0"], plaquetas: [0, 2000, "0", "2000"], bilirrubina: [0, 60, "0", "60"],
     creatinina: [0, 30, "0", "30"], diuresis_ml_dia: [0, 15000, "0", "15000"], glasgow: [3, 15, "3", "15"] };
   const HORA_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -432,8 +443,15 @@
     } else if (tipo === "hemocultivos" || tipo === "antibiotico") {
       h[tipo] = texto;
     } else if (tipo === "cristaloide") {
-      const previo = vd(h.cristaloide) ? h.cristaloide : { inicio: texto };
-      h[tipo] = { inicio: previo.inicio, ml: numero_en_rango(datos, "ml", RANGOS_REGISTRO), hora_ml: texto };
+      // D52: el primer registro marca el inicio; se anota la velocidad (mL/h) y/o el total acumulado.
+      const ml = numero_en_rango(datos, "ml", RANGOS_REGISTRO, false);
+      const ml_h = numero_en_rango(datos, "ml_h", RANGOS_REGISTRO, false);
+      if (ml === null && ml_h === null) throw new ErrorValor("Indicar la velocidad (mL/h) o el total acumulado (mL).");
+      const previo = vd(h.cristaloide) ? h.cristaloide : { inicio: texto, ml: 0, hora_ml: texto };
+      const hay = v => v !== undefined && v !== null;
+      h[tipo] = { inicio: previo.inicio, ml: ml === null ? (hay(previo.ml) ? previo.ml : 0) : ml,
+                  hora_ml: ml === null ? (hay(previo.hora_ml) ? previo.hora_ml : texto) : texto };
+      if (ml_h !== null || hay(previo.ml_h)) h[tipo].ml_h = ml_h === null ? previo.ml_h : ml_h;
     } else {
       const aum = datos.en_aumento === undefined ? false : datos.en_aumento;
       if (typeof aum !== "boolean") throw new ErrorValor("en_aumento debe ser sí o no.");

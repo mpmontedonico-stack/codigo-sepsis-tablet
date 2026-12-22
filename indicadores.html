@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Código Sepsis · Indicadores</title>
+<style>
+  :root { --fondo:#f4f6f8; --texto:#1b2430; --suave:#5b6675; --borde:#cfd6de; --azul:#1f5fa8; --verde:#1e7d3c; --rojo:#b42318; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui, "Segoe UI", Arial, sans-serif; background:var(--fondo); color:var(--texto); font-size:17px; }
+  header { background:var(--azul); color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; }
+  header h1 { margin:0; font-size:22px; } header a { color:#fff; font-weight:600; }
+  .prototipo { background:#fff3cd; color:#664d03; padding:8px 16px; font-weight:600; border-bottom:1px solid #e6d28a; }
+  main { max-width:1100px; margin:0 auto; padding:16px; }
+  h2 { font-size:19px; margin:24px 0 8px; }
+  .filtros { display:flex; flex-wrap:wrap; gap:12px; align-items:end; }
+  .filtros label { font-size:14px; color:var(--suave); display:flex; flex-direction:column; gap:4px; }
+  input[type=date] { font-size:17px; padding:9px; border:1px solid var(--borde); border-radius:8px; background:#fff; }
+  button { font-size:16px; padding:11px 14px; border-radius:8px; border:1px solid var(--borde); background:#fff; color:var(--texto); cursor:pointer; }
+  button.principal { background:var(--azul); border-color:var(--azul); color:#fff; font-weight:700; }
+  .ancho { overflow-x:auto; background:#fff; border:1px solid var(--borde); border-radius:10px; }
+  table { width:100%; border-collapse:collapse; font-size:15px; }
+  th, td { padding:9px 10px; border-bottom:1px solid #e6eaee; text-align:left; vertical-align:top; }
+  th { font-size:13px; color:var(--suave); } tr:last-child td { border-bottom:none; }
+  td.n { white-space:nowrap; font-variant-numeric:tabular-nums; }
+  td small { display:block; color:var(--suave); font-size:13px; }
+  .si { color:var(--verde); font-weight:700; } .no { color:var(--rojo); font-weight:700; } .na { color:var(--suave); }
+  #casos td { white-space:nowrap; } #casos input { width:22px; height:22px; }
+  tr.fuera td { opacity:.5; }
+  .nota, #resumen { font-size:14px; color:var(--suave); } .nota li { margin-bottom:5px; }
+  @page { size:letter landscape; margin:12mm; }
+  @media print { .noimp, .prototipo { display:none !important; } body { background:#fff; font-size:11pt; }
+    header { background:none; color:#000; padding:0; } main { padding:0; } .ancho { border:none; overflow:visible; }
+    table { font-size:9.5pt; } th, td { padding:4px 6px; } }
+</style>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1f5fa8">
+<link rel="icon" href="icono-192.png">
+<script src="logica.js"></script>
+</head>
+<body>
+<header><h1>Código Sepsis · Indicadores</h1><a class="noimp" href="tablero.html">← Tablero</a></header>
+<div class="prototipo">PROTOTIPO · solo casos ficticios. No usar con pacientes reales sin autorización de Subdirección Médica y TI.</div>
+<main>
+  <div class="filtros noimp">
+    <label>Desde<input type="date" id="desde"></label>
+    <label>Hasta<input type="date" id="hasta"></label>
+    <button type="button" class="principal" id="btnCSV">Exportar CSV</button>
+    <button type="button" onclick="window.print()">Imprimir / PDF</button>
+  </div>
+  <p id="resumen"></p>
+  <h2>Cumplimiento</h2>
+  <div class="ancho"><table><thead><tr><th>Indicador</th><th>n/N</th><th>%</th><th>Meta</th><th>Resultado</th></tr></thead><tbody id="indicadores"></tbody></table></div>
+  <h2>Detalle por código</h2>
+  <p class="nota noimp">Desmarque los casos de prueba para sacarlos del cálculo. El informe siempre muestra cuántos se excluyeron.</p>
+  <div class="ancho"><table id="casos"><thead><tr><th class="noimp">Incluir</th><th>Código</th><th class="noimp">Paciente</th><th>T0</th><th>Activación</th><th>Lactato</th><th>Hemocultivos</th><th>Antibiótico</th><th>Paquete 1.ª h</th><th>30 mL/kg</th><th>Ley de Urgencia</th><th>Cierre</th></tr></thead><tbody id="filas"></tbody></table></div>
+  <h2>Cómo se calcula</h2>
+  <ul class="nota">
+    <li>Fórmulas y metas: Protocolo Código Sepsis v0.2 (borrador), sección 6. Los minutos se cuentan desde T0. Lo no registrado cuenta como no cumplido una vez vencido el plazo.</li>
+    <li>Los códigos abiertos con el plazo aún corriendo no entran en ese indicador.</li>
+    <li>Hemocultivos: la app registra la hora, no el número de sets. Los 2 sets se confirman en TrakCare. La misma hora que el antibiótico se acepta como cumplido, igual que en el tablero.</li>
+    <li>Paquete completo: lactato ≤ 30 min, hemocultivos antes del antibiótico, antibiótico ≤ 60 min y cristaloide iniciado ≤ 60 min si PAS &lt; 90, PAM &lt; 65 o lactato ≥ 4.</li>
+    <li>30 mL/kg: solo códigos con PAS &lt; 90, PAM &lt; 65 o lactato &gt; 2, como define el protocolo. Sin peso, o con IMC &gt; 30, queda como no evaluable.</li>
+    <li>La app no tiene datos para calcular: control de foco ≤ 6 h, mortalidad hospitalaria ni reingreso ≤ 15 días.</li>
+    <li>Activación: hora de sospecha → T0. Ley de Urgencia: hora de la 1.ª atención médica → hora de la evaluación, cualquiera sea el resultado; el protocolo aún no fija su meta. Los códigos creados antes de que la app registrara estos datos no se cuentan.</li>
+    <li>Con pocos casos el porcentaje cambia mucho: informar siempre n/N.</li>
+  </ul>
+</main>
+<script>
+"use strict";
+const CLAVE = "codigo-sepsis.pacientes.v1", CLAVE_EXC = "codigo-sepsis.indicadores.excluidos.v1";
+const $ = id => document.getElementById(id);
+const esc = t => String(t == null ? "" : t).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const min = (a, b) => Math.floor((Sepsis.hora(b) - Sepsis.hora(a)) / 60000);
+const leer = (k) => { try { return JSON.parse(localStorage.getItem(k) || "[]"); } catch (e) { return null; } };
+
+// Cada resultado: true (cumple), false (no cumple), "pend" (plazo corriendo), "exc", "sinpeso", "sindato" (código anterior a este campo) o null (no aplica).
+function medir(reg, ahora) {
+  const h = reg.horas, s = reg.signos || {}, p = reg.paciente || {}, t0 = h.t0;
+  const cierre = reg.cierre ? reg.cierre.hora : null, abierto = !cierre;
+  const pasado = min(t0, cierre || ahora);
+  const lac = h.lactato || null, cri = h.cristaloide || null;
+  const m = { lactato: lac ? min(t0, lac.hora) : null, hemo: h.hemocultivos ? min(t0, h.hemocultivos) : null,
+    atb: h.antibiotico ? min(t0, h.antibiotico) : null, cri: cri && cri.inicio ? min(t0, cri.inicio) : null };
+  const plazo = (v, lim) => v !== null ? v <= lim : (abierto && pasado <= lim ? "pend" : false);
+  const hipotension = (s.pas != null && s.pas < 90) || (s.pam != null && s.pam < 65);
+  const r = { m };
+  r.lactato = plazo(m.lactato, 30);
+  const descartadaTemprano = reg.cierre && reg.cierre.destino === "Sepsis descartada" && pasado < 60;
+  r.atb = descartadaTemprano ? "exc" : plazo(m.atb, 60);
+  r.hemo = m.atb === null ? null : m.hemo !== null && m.hemo <= m.atb;
+
+  // Códigos creados antes de que existieran estos campos: sin dato, no cuentan en contra.
+  m.activ = reg.sospecha_hora ? min(reg.sospecha_hora, t0) : null;
+  r.activ = m.activ !== null ? m.activ <= 15 : "sospecha_hora" in reg ? false : "sindato";
+  const u = reg.ley_urgencia;
+  m.ldu = u ? min(u.primera_atencion, u.hora) : null;
+  r.ldu = u ? m.ldu <= 360 : !("ley_urgencia" in reg) ? "sindato" : abierto && pasado <= 360 ? "pend" : false;
+
+  const fluido = hipotension || (lac && lac.valor >= 4);
+  const partes = [r.lactato, plazo(m.atb, 60), m.atb === null ? "pend" : r.hemo];
+  if (fluido) partes.push(plazo(m.cri, 60));
+  r.paquete = partes.includes(false) ? false : partes.includes("pend") ? "pend" : true;
+
+  if (!hipotension && !(lac && lac.valor > 2)) r.vol = null;
+  else {
+    const imc = p.peso_kg && p.talla_cm ? p.peso_kg / Math.pow(p.talla_cm / 100, 2) : null;
+    if (!p.peso_kg || (imc !== null && imc > 30)) r.vol = "sinpeso";
+    else {
+      const meta = Math.round(30 * p.peso_kg);
+      // Primera anotación que alcanzó la meta (el total se sobrescribe al actualizarlo).
+      const anot = (reg.historial || []).filter(x => x.tipo === "cristaloide").map(x => x.dato).concat(cri ? [cri] : [])
+        .filter(x => x && x.ml >= meta && x.hora_ml).map(x => min(t0, x.hora_ml));
+      m.vol = anot.length ? Math.min(...anot) : null;
+      r.vol = plazo(m.vol, 180);
+    }
+  }
+  return r;
+}
+function cuantil(v, q) { const a = v.slice().sort((x, y) => x - y), i = (a.length - 1) * q, b = Math.floor(i); return a[b] + ((a[b + 1] ?? a[b]) - a[b]) * (i - b); }
+function calcular(lista, ahora) {
+  const med = lista.map(reg => ({ reg, r: medir(reg, ahora) }));
+  const cuenta = k => { const e = med.filter(x => typeof x.r[k] === "boolean"); return { n: e.filter(x => x.r[k]).length, N: e.length, pend: med.filter(x => x.r[k] === "pend").length }; };
+  const t = med.filter(x => x.r.m.atb !== null).map(x => x.r.m.atb);
+  return { med, atb: cuenta("atb"), hemo: cuenta("hemo"), lactato: cuenta("lactato"), paquete: cuenta("paquete"), vol: cuenta("vol"), activ: cuenta("activ"), ldu: cuenta("ldu"),
+    sindato: k => med.filter(x => x.r[k] === "sindato").length,
+    sinpeso: med.filter(x => x.r.vol === "sinpeso").length, descartados: med.filter(x => x.r.atb === "exc").length,
+    tiempo: t.length ? { med: cuantil(t, .5), q1: cuantil(t, .25), q3: cuantil(t, .75), n: t.length } : null };
+}
+window.Indicadores = { medir, calcular };
+
+const DEF = [["atb", "Antibiótico ≤ 60 min", 90, 1], ["hemo", "Hemocultivos antes del antibiótico", 90, 1], ["lactato", "Lactato ≤ 30 min", 95, 1],
+  ["paquete", "Paquete de la 1.ª hora completo", 85, 0], ["activ", "Activación ≤ 15 min desde la sospecha", 90, 0],
+  ["vol", "30 mL/kg ≤ 3 h", 85, 0], ["ldu", "Ley de Urgencia evaluada ≤ 6 h desde la 1.ª atención médica", null, 0]];
+const coma = x => (Math.round(x * 10) / 10).toString().replace(".", ",");
+const ahora = () => Sepsis.fmt(Sepsis.ahoraPared());
+let actual = null;
+
+function seleccion() {
+  const todos = leer(CLAVE), exc = leer(CLAVE_EXC) || [], d = $("desde").value, a = $("hasta").value;
+  if (!todos) return null;
+  const enFecha = todos.filter(r => r.horas && r.horas.t0 && (!d || r.horas.t0.slice(0, 10) >= d) && (!a || r.horas.t0.slice(0, 10) <= a))
+    .sort((x, y) => x.horas.t0 < y.horas.t0 ? -1 : 1);
+  return { enFecha, exc, incluidos: enFecha.filter(r => !exc.includes(r.id)) };
+}
+function pintar() {
+  const s = seleccion();
+  if (!s) { $("resumen").textContent = "No se pudieron leer los datos guardados en esta tablet."; return; }
+  const c = calcular(s.incluidos, ahora());
+  actual = { s, c };
+  const f = v => v ? v.split("-").reverse().join("-") : "…", fuera = s.enFecha.length - s.incluidos.length;
+  $("resumen").textContent = `Período ${f($("desde").value)} a ${f($("hasta").value)} · ${s.incluidos.length} códigos incluidos` +
+    (fuera ? ` · ${fuera} excluidos a mano` : "") + ` · calculado el ${f(ahora().slice(0, 10))} ${ahora().slice(11)}`;
+  const filas = DEF.map(([k, nombre, meta, pri]) => {
+    const x = c[k], pct = x.N ? 100 * x.n / x.N : null, extra = [];
+    if (pri) extra.push("Principal");
+    if (x.pend) extra.push(`${x.pend} con plazo corriendo`);
+    if ((k === "activ" || k === "ldu") && c.sindato(k)) extra.push(`${c.sindato(k)} códigos anteriores a este registro`);
+    if (k === "vol" && c.sinpeso) extra.push(`${c.sinpeso} no evaluables por peso`);
+    if (k === "atb" && c.descartados) extra.push(`${c.descartados} con sepsis descartada antes de 60 min`);
+    return `<tr><td>${nombre}${extra.length ? `<small>${extra.join(" · ")}</small>` : ""}</td><td class="n">${x.n}/${x.N}</td><td class="n">${pct === null ? "–" : coma(pct) + " %"}</td><td class="n">${meta === null ? "Por confirmar" : `≥ ${meta} %`}</td>
+      <td>${pct === null ? '<span class="na">Sin casos</span>' : meta === null ? '<span class="na">Seguimiento</span>' : pct >= meta ? '<span class="si">Cumple la meta</span>' : '<span class="no">Bajo la meta</span>'}</td></tr>`;
+  });
+  const t = c.tiempo;
+  filas.push(`<tr><td>Tiempo T0 → antibiótico<small>Mediana y rango intercuartílico</small></td><td class="n">N = ${t ? t.n : 0}</td><td class="n" colspan="3">${t ? `${coma(t.med)} min (${coma(t.q1)} a ${coma(t.q3)})` : "–"}</td></tr>`);
+  $("indicadores").innerHTML = filas.join("");
+  const celda = (r, m) => {
+    const mt = m == null ? "" : ` · ${m} min`;
+    return r === true ? `<span class="si">Sí${mt}</span>` : r === false ? `<span class="no">No${mt || ""}</span>` : `<span class="na">${{ pend: "En plazo", exc: "Excluido", sinpeso: "Sin peso", sindato: "Sin dato" }[r] || "No aplica"}</span>`;
+  };
+  $("filas").innerHTML = s.enFecha.length ? s.enFecha.map(reg => {
+    const r = medir(reg, ahora()), p = reg.paciente || {}, dentro = !s.exc.includes(reg.id);
+    if (!dentro) return `<tr class="fuera noimp"><td><input type="checkbox" data-id="${esc(reg.id)}" aria-label="Incluir"></td><td>${esc(reg.id)}</td><td>Box ${esc(p.box)} · ${esc(p.iniciales)}</td><td>${esc(reg.horas.t0)}</td><td colspan="8">Excluido a mano</td></tr>`;
+    return `<tr><td class="noimp"><input type="checkbox" checked data-id="${esc(reg.id)}" aria-label="Incluir"></td><td>${esc(reg.id)}</td><td class="noimp">Box ${esc(p.box)} · ${esc(p.iniciales)}</td><td>${esc(reg.horas.t0)}</td>
+      <td>${celda(r.activ, r.m.activ)}</td><td>${celda(r.lactato, r.m.lactato)}</td><td>${celda(r.hemo, r.m.hemo)}</td><td>${celda(r.atb, r.m.atb)}</td><td>${celda(r.paquete)}</td><td>${celda(r.vol, r.m.vol)}</td><td>${celda(r.ldu, r.m.ldu)}${reg.ley_urgencia ? `<small>${esc(reg.ley_urgencia.resultado)}</small>` : ""}</td><td>${esc(reg.cierre ? reg.cierre.destino : "Abierto")}</td></tr>`;
+  }).join("") : `<tr><td colspan="12">No hay códigos activados en este período.</td></tr>`;
+}
+$("filas").addEventListener("change", e => {
+  const id = e.target.dataset.id; if (!id) return;
+  const exc = (leer(CLAVE_EXC) || []).filter(x => x !== id);
+  if (!e.target.checked) exc.push(id);
+  try { localStorage.setItem(CLAVE_EXC, JSON.stringify(exc)); } catch (err) { alert("No se pudo guardar la exclusión en esta tablet."); }
+  pintar();
+});
+// CSV para auditoría: solo el código del episodio, sin iniciales, RUT ni box (protocolo, sección 7).
+function csv() {
+  const { s, c } = actual, v = x => x === true ? "Sí" : x === false ? "No" : { pend: "En plazo", exc: "Excluido", sinpeso: "No evaluable", sindato: "Sin dato" }[x] || "No aplica";
+  const filas = [["codigo", "hora_sospecha", "min_activacion", "activacion_15min", "t0", "hora_lactato", "lactato_mmol_L", "min_lactato", "lactato_30min", "hora_hemocultivos", "hemocultivos_antes_atb", "hora_antibiotico", "min_antibiotico", "antibiotico_60min",
+    "inicio_cristaloide", "min_cristaloide", "cristaloide_mL", "peso_kg", "volumen_30mLkg_3h", "paquete_1h", "primera_atencion_medica", "hora_eval_ley_urgencia", "resultado_ley_urgencia", "min_ley_urgencia", "ley_urgencia_6h", "hora_cierre", "destino"]];
+  c.med.forEach(({ reg, r }) => { const h = reg.horas, l = h.lactato || {}, u = reg.ley_urgencia || {}, k = h.cristaloide || {};
+    filas.push([reg.id, reg.sospecha_hora, r.m.activ, v(r.activ), h.t0, l.hora, l.valor, r.m.lactato, v(r.lactato), h.hemocultivos, v(r.hemo), h.antibiotico, r.m.atb, v(r.atb), k.inicio, r.m.cri, k.ml, reg.paciente.peso_kg, v(r.vol), v(r.paquete),
+      u.primera_atencion, u.hora, u.resultado, r.m.ldu, v(r.ldu),
+      reg.cierre && reg.cierre.hora, reg.cierre ? reg.cierre.destino : "Abierto"]); });
+  filas.push([], ["indicador", "n", "N", "porcentaje", "meta"]);
+  DEF.forEach(([k, nombre, meta]) => filas.push([nombre, c[k].n, c[k].N, c[k].N ? Math.round(1000 * c[k].n / c[k].N) / 10 : "", meta === null ? "Por confirmar" : meta]));
+  filas.push(["Códigos excluidos a mano", s.enFecha.length - s.incluidos.length]);
+  return "\uFEFF" + filas.map(f => f.map(x => { const t = x == null ? "" : typeof x === "number" ? String(x).replace(".", ",") : String(x); return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t; }).join(";")).join("\r\n");
+}
+window.Indicadores.csv = csv;
+$("btnCSV").addEventListener("click", () => {
+  if (!actual) return;
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv()], { type: "text/csv;charset=utf-8" }));
+  a.download = `codigo-sepsis-indicadores-${$("desde").value}-a-${$("hasta").value}.csv`;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+$("desde").value = ahora().slice(0, 8) + "01"; $("hasta").value = ahora().slice(0, 10);
+$("desde").addEventListener("change", pintar); $("hasta").addEventListener("change", pintar);
+pintar(); setInterval(pintar, 60000);
+</script>
+</body>
+</html>

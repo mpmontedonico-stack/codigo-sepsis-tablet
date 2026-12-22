@@ -121,7 +121,10 @@ const FORMULARIOS = {
   lactato_control: { titulo: "Control de lactato", campos: [{ nombre: "valor", etiqueta: "Lactato (mmol/L)" }, HORA] },
   hemocultivos: { titulo: "Hemocultivos tomados", campos: [HORA] },
   antibiotico: { titulo: "Antibiótico administrado", campos: [HORA] },
-  cristaloide: { titulo: "Cristaloide", campos: [{ nombre: "ml", etiqueta: "Total acumulado (mL)" }, HORA] },
+  // D52: el primer registro marca el inicio; velocidad sugerida = 30 mL/kg ÷ 3 h (editable).
+  cristaloide: { titulo: "Cristaloide", campos: [{ nombre: "ml_h", etiqueta: "Velocidad (mL/h)" },
+                 { nombre: "ml", etiqueta: "Total acumulado (mL, opcional)" },
+                 { nombre: "hora", etiqueta: "Hora (vacío = ahora; el primer registro es el inicio)", tipo: "time" }] },
   noradrenalina: { titulo: "Noradrenalina", campos: [{ nombre: "dosis_mcg_kg_min", etiqueta: "Dosis (µg/kg/min)" },
                    { nombre: "en_aumento", etiqueta: "Dosis en aumento", tipo: "checkbox" }, HORA] },
   sofa: { titulo: "SOFA (médico)", campos: [
@@ -145,6 +148,7 @@ function abrirSignos(id, lista) {
 const BOTONES = [["lactato", "Lactato"], ["hemocultivos", "Hemocultivos"], ["antibiotico", "Antibiótico"],
                  ["cristaloide", "Cristaloide"], ["noradrenalina", "Noradrenalina"], ["lactato_control", "Control lactato"]];
 let abierto = null;
+let pacientes = {};  // Último dato de cada paciente, para sugerir la velocidad del cristaloide.
 
 function esc(t) { const d = document.createElement("div"); d.textContent = t == null ? "" : String(t); return d.innerHTML; }
 function estado(v) { return v.includes("⛔") ? "e4" : v.includes("🔴") ? "e3" : v.includes("🟡") ? "e2" : v.startsWith("Cumplido") ? "ok" : ""; }
@@ -160,7 +164,7 @@ function tarjeta(p) {
       <div class="meta">T0 ${esc(p.horas.t0.slice(11))} · hace ${p.min_desde_t0} min · NEWS2 ${r.news2}${r.news2_parcial ? " parcial" : ""} · foco ${esc(pa.foco || "sin dato")}</div>
       <div class="cuadro">${esc(CUADRO[r.cuadro] || r.cuadro || "")}${r.activa === "EMERGENCIA" ? ' · <span style="color:var(--rojo)">EMERGENCIA (NEWS2 ≥ 7)</span>' : ""}</div>
       ${p.resultado.sofa != null ? `<div class="sofa">SOFA ${r.sofa} (Δ ${r.delta_sofa} sobre basal ${pa.sofa_basal == null ? "0 asumido" : pa.sofa_basal}) · ${r.confirma_sepsis ? "confirma sepsis" : "no confirma sepsis"}</div>` : ""}
-      <table>${filas}</table>${hechos(p.horas)}${alertas}
+      <table>${filas}</table>${volumen(p)}${hechos(p.horas)}${alertas}
       <div class="botones">${BOTONES.map(([t, n]) => `<button type="button" onclick="abrir('${p.id}','${t}')">${n}</button>`).join("")}
         <button type="button" class="medico" onclick="abrir('${p.id}','sofa')">SOFA (médico)</button>
         ${faltanSignos(r).length ? `<button type="button" class="falta" onclick="abrirSignos('${p.id}','${faltanSignos(r).join(",")}')">Completar signos</button>` : ""}</div>
@@ -170,12 +174,24 @@ function tarjeta(p) {
     </div></article>`;
 }
 
+// D52: meta y velocidad del cristaloide; con velocidad registrada, hora estimada de término de la meta.
+function volumen(p) {
+  const r = p.resultado, c = p.horas.cristaloide;
+  if (!r.volumen_sugerido_ml) return "";
+  let t = `Cristaloide: meta ${r.volumen_sugerido_ml} mL en 3 h · sugerido ${r.velocidad_sugerida_ml_h} mL/h`;
+  if (c && c.ml_h) {
+    const ini = new Date(c.inicio.replace(" ", "T")), fin = new Date(ini.getTime() + r.volumen_sugerido_ml / c.ml_h * 3600000);
+    t += ` · indicado ${c.ml_h} mL/h desde ${c.inicio.slice(11)}, meta hacia las ${String(fin.getHours()).padStart(2, "0")}:${String(fin.getMinutes()).padStart(2, "0")}`;
+  }
+  return `<div class="hecho"><strong>${esc(t)}</strong></div>`;
+}
+
 function hechos(h) {
   const hm = t => t.slice(11), coma = v => String(v).replace(".", ","), partes = [];
   if (h.lactato) partes.push(`lactato ${coma(h.lactato.valor)} (${hm(h.lactato.hora)})`);
   if (h.hemocultivos) partes.push(`hemocultivos ${hm(h.hemocultivos)}`);
   if (h.antibiotico) partes.push(`antibiótico ${hm(h.antibiotico)}`);
-  if (h.cristaloide) partes.push(`cristaloide ${h.cristaloide.ml} mL (${hm(h.cristaloide.hora_ml)})`);
+  if (h.cristaloide) partes.push(`cristaloide desde ${hm(h.cristaloide.inicio)}${h.cristaloide.ml_h ? " a " + h.cristaloide.ml_h + " mL/h" : ""} · ${h.cristaloide.ml} mL (${hm(h.cristaloide.hora_ml)})`);
   if (h.noradrenalina) partes.push(`noradrenalina ${coma(h.noradrenalina.dosis_mcg_kg_min)}${h.noradrenalina.en_aumento ? " ↑" : ""}`);
   if (h.lactato_control) partes.push(`control lactato ${coma(h.lactato_control.valor)} (${hm(h.lactato_control.hora)})`);
   return partes.length ? `<div class="hecho">Registrado: ${esc(partes.join(" · "))}</div>` : "";
@@ -193,6 +209,13 @@ function abrir(id, tipo) {
     : c.tipo === "select"
     ? `<label>${c.etiqueta}<select name="${c.nombre}">${c.opciones.map(([v, n]) => `<option value="${v}">${n}</option>`).join("")}</select></label>`
     : `<label>${c.etiqueta}<input name="${c.nombre}" ${c.tipo === "time" ? 'type="time"' : 'inputmode="decimal"'}></label>`).join("");
+  if (tipo === "cristaloide" && pacientes[id]) {
+    const p = pacientes[id], c = p.horas.cristaloide, sug = p.resultado.velocidad_sugerida_ml_h;
+    const v = c && c.ml_h ? c.ml_h : sug;
+    if (v) document.querySelector('#campos [name="ml_h"]').value = v;
+    if (sug) document.getElementById("campos").insertAdjacentHTML("afterbegin",
+      `<p class="hecho">Sugerido: ${p.resultado.volumen_sugerido_ml} mL (30 mL/kg) en 3 h = ${sug} mL/h. Ajustar según respuesta; precaución en IC, ERC, SDRA y adulto mayor.</p>`);
+  }
   document.getElementById("ventana").showModal();
 }
 
@@ -279,6 +302,7 @@ async function cargar() {
   document.getElementById("hora").textContent = new Date().toLocaleTimeString("es-CL", { hour: "2-digit", minute: "2-digit", hour12: false });
   try {
     const lista = await (await fetch("/api/pacientes")).json();
+    pacientes = Object.fromEntries(lista.map(p => [p.id, p]));
     document.getElementById("tablero").innerHTML = lista.length ? lista.map(tarjeta).join("")
       : `<p class="vacio">Sin códigos activos.</p>`;
     await cargarCerrados();
